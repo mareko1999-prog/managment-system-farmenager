@@ -15,7 +15,7 @@ concurrency:
 jobs:
   wake-up:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Setup Python
@@ -70,8 +70,9 @@ jobs:
                           websocket_connected = {"value": False}
 
                           def on_websocket(ws):
-                              websocket_connected["value"] = True
-                              print(f"WebSocket opened: {ws.url}")
+                              if "_stcore" in ws.url or "streamlit" in ws.url:
+                                  websocket_connected["value"] = True
+                                  print(f"WebSocket opened: {ws.url}")
 
                           page.on("websocket", on_websocket)
 
@@ -83,49 +84,61 @@ jobs:
                           status = response.status if response is not None else None
                           print(f"HTTP status: {status}")
 
-                          deadline = time.monotonic() + 90
+                          if status is not None and status >= 400:
+                              raise RuntimeError(
+                                  f"Unexpected HTTP status: {status}"
+                              )
 
-                          while time.monotonic() < deadline:
-                              if websocket_connected["value"]:
-                                  break
-                              page.wait_for_timeout(1000)
-
-                          page.wait_for_timeout(30000)
-
+                          page.wait_for_timeout(3000)
                           body_text = page.locator("body").inner_text(timeout=10000)
-                          title = page.title()
-
-                          print(f"Loaded URL: {page.url}")
-                          print(f"Title: {title}")
-                          print(f"WebSocket connected: {websocket_connected['value']}")
+                          lower_body = body_text.lower()
 
                           sleeping_markers = (
                               "app is sleeping",
                               "please wake",
                               "your app is in sleep mode",
                               "this app has gone to sleep",
-                              "sleeping",
+                              "zzz",
                           )
-
-                          lower_body = body_text.lower()
                           is_sleeping = any(
                               marker in lower_body
                               for marker in sleeping_markers
                           )
 
                           if is_sleeping:
-                              raise RuntimeError(
-                                  "Streamlit Community Cloud is showing a sleeping state"
-                              )
+                              print("Streamlit sleeping page detected")
 
-                          if status is not None and status >= 400:
-                              raise RuntimeError(
-                                  f"Unexpected HTTP status: {status}"
+                              wake_buttons = (
+                                  "text=Wake up",
+                                  "text=Wake Up",
+                                  "text=Yes, get this app back up",
+                                  "text=Zbudź",
                               )
+                              for selector in wake_buttons:
+                                  button = page.locator(selector).first
+                                  if button.is_visible(timeout=3000):
+                                      print(f"Clicking wake-up button: {selector}")
+                                      button.click(timeout=10000)
+                                      break
+                              else:
+                                  print("No wake-up button was visible")
+
+                          deadline = time.monotonic() + 300
+                          while time.monotonic() < deadline:
+                              if websocket_connected["value"]:
+                                  break
+                              page.wait_for_timeout(1000)
+
+                          title = page.title()
+                          body_text = page.locator("body").inner_text(timeout=10000)
+
+                          print(f"Loaded URL: {page.url}")
+                          print(f"Title: {title}")
+                          print(f"WebSocket connected: {websocket_connected['value']}")
 
                           if not websocket_connected["value"]:
                               raise RuntimeError(
-                                  "Streamlit WebSocket never connected"
+                                  "Streamlit WebSocket never connected within 5 minutes"
                               )
 
                           print(
